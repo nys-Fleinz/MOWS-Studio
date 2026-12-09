@@ -11,3 +11,5 @@
 /dataSources/
 /dataSources.local.xml
 /discord.xml
+/target
+Cargo.lock
