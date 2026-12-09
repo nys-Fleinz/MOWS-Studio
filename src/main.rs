@@ -4,9 +4,9 @@ use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
 #[derive(Debug)]
 struct Song {
     title: String,
-    author: String,
-    album: String,
+    artist: String,
     album_title: String,
+    album_artist: String,
     album_track_count: u32,
     track_number: u32,
     duration: Duration,
@@ -30,8 +30,8 @@ fn run() -> windows::core::Result<()> {
 
 
     let title = media_properties.Title()?.to_string_lossy();
-    let author = media_properties.Artist()?.to_string_lossy();
-    let album = media_properties.AlbumTitle()?.to_string_lossy();
+    let artist = media_properties.Artist()?.to_string_lossy();
+    let album_artist = media_properties.AlbumArtist()?.to_string_lossy();
     let album_title = media_properties.AlbumTitle()?.to_string_lossy();
     let album_track_count = media_properties.AlbumTrackCount()? as u32;
     let track_number = media_properties.TrackNumber()? as u32;
@@ -50,9 +50,9 @@ fn run() -> windows::core::Result<()> {
 
     let song = Song {
         title,
-        author,
-        album,
+        artist,
         album_title,
+        album_artist,
         album_track_count,
         track_number,
         duration,
