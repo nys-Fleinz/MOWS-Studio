@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/mows-studio.iml" filepath="$PROJECT_DIR$/.idea/mows-studio.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/mows_studio.iml" filepath="$PROJECT_DIR$/.idea/mows_studio.iml" />
     </modules>
   </component>
 </project>
