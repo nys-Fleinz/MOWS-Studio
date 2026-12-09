@@ -1,14 +1,17 @@
 use std::time::Duration;
-use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+};
 
 #[derive(Debug)]
 struct Song {
     title: String,
     artist: String,
-    album_title: String,
-    album_artist: String,
-    album_track_count: u32,
-    track_number: u32,
+    album_title: Option<String>,
+    album_artist: Option<String>,
+    album_track_count: Option<u32>,
+    track_number: Option<u32>,
     duration: Duration,
     timestamp: Duration,
     playing: bool,
@@ -19,34 +22,44 @@ fn main() {
     run().expect("Erreur récupération informations SMTC.");
 }
 
+// 1 tick Windows = 100 ns, donc 10 ticks = 1 µs
+fn ticks_to_duration(ticks: i64) -> Duration {
+    Duration::from_micros(ticks.max(0) as u64 / 10)
+}
+
 fn run() -> windows::core::Result<()> {
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
-
     let session = manager.GetCurrentSession()?;
 
     let media_properties = session.TryGetMediaPropertiesAsync()?.join()?;
     let timeline_properties = session.GetTimelineProperties()?;
     let playback_info = session.GetPlaybackInfo()?;
 
-
     let title = media_properties.Title()?.to_string_lossy();
     let artist = media_properties.Artist()?.to_string_lossy();
-    let album_artist = media_properties.AlbumArtist()?.to_string_lossy();
-    let album_title = media_properties.AlbumTitle()?.to_string_lossy();
-    let album_track_count = media_properties.AlbumTrackCount()? as u32;
-    let track_number = media_properties.TrackNumber()? as u32;
 
-    // 10000000 est le nombre de tick windows par secondes
-    let windows_ticks_s = 10000000;
-    let end_time = timeline_properties.EndTime()?.duration / windows_ticks_s;
-    let duration = Duration::from_secs(end_time as u64);
-    let position = timeline_properties.Position()?.duration / windows_ticks_s;
-    let timestamp = Duration::from_secs(position as u64);
-
-    let playing = match playback_info.PlaybackStatus()?.0 {
-        4 => true,
-        _ => false,
+    let album_title = match media_properties.AlbumTitle() {
+        Ok(t) if !t.is_empty() => Some(t.to_string_lossy()),
+        _ => None,
     };
+    let album_artist = match media_properties.AlbumArtist() {
+        Ok(a) if !a.is_empty() => Some(a.to_string_lossy()),
+        _ => None,
+    };
+    let album_track_count = match media_properties.AlbumTrackCount() {
+        Ok(n) if n > 0 => Some(n as u32),
+        _ => None,
+    };
+    let track_number = match media_properties.TrackNumber() {
+        Ok(n) if n > 0 => Some(n as u32),
+        _ => None,
+    };
+
+    let duration = ticks_to_duration(timeline_properties.EndTime()?.duration);
+    let timestamp = ticks_to_duration(timeline_properties.Position()?.duration);
+
+    let playing = playback_info.PlaybackStatus()?
+        == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
 
     let song = Song {
         title,
@@ -60,6 +73,6 @@ fn run() -> windows::core::Result<()> {
         playing,
     };
 
-    println!("{song:?}");
+    println!("{song:#?}");
     Ok(())
 }
