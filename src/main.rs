@@ -2,7 +2,13 @@ use mows_studio::SongTracker;
 use std::{thread, time::Duration};
 
 fn main() {
-    let mut tracker = SongTracker::new();
+    let mut tracker = match SongTracker::new() {
+        Ok(tracker) => tracker,
+        Err(e) => {
+            eprintln!("Impossible d'initialiser SMTC : {e}");
+            return;
+        }
+    };
     loop {
         match tracker.update() {
             Ok(Some(song)) => println!(

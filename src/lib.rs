@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use windows::core::Error;
+use windows::Foundation::DateTime;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession,
     GlobalSystemMediaTransportControlsSessionManager,
@@ -31,19 +32,19 @@ struct SongId {
 }
 
 pub struct SongTracker {
+    manager: GlobalSystemMediaTransportControlsSessionManager,
     last_id: Option<SongId>,
     thumbnail: Option<Arc<[u8]>>,
 }
 
 impl SongTracker {
-    pub fn new() -> Self {
-        Self { last_id: None, thumbnail: None }
+    pub fn new() -> Result<Self, Error> {
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
+        Ok(Self { manager, last_id: None, thumbnail: None })
     }
 
     pub fn update(&mut self) -> Result<Option<Song>, Error> {
-        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
-
-        let Some(session) = get_current_session(&manager)? else {
+        let Some(session) = get_current_session(&self.manager)? else {
             self.last_id = None;
             self.thumbnail = None;
             return Ok(None);
@@ -84,9 +85,16 @@ impl SongTracker {
         };
 
         let duration = ticks_to_duration(timeline_properties.EndTime()?.duration);
-        let timestamp = ticks_to_duration(timeline_properties.Position()?.duration);
+        let mut timestamp = ticks_to_duration(timeline_properties.Position()?.duration);
         let playing = playback_info.PlaybackStatus()?
             == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+
+        if playing {
+            let now = DateTime::now().ticks();
+            let last_updated_time = timeline_properties.LastUpdatedTime()?.ticks();
+            timestamp = timestamp + ticks_to_duration(now - last_updated_time);
+            timestamp = timestamp.min(duration); 
+        }
 
         Ok(Some(Song {
             title,
