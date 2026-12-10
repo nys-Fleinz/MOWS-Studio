@@ -1,7 +1,13 @@
+use std::sync::Arc;
 use std::time::Duration;
-use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager, GlobalSystemMediaTransportControlsSessionMediaProperties, GlobalSystemMediaTransportControlsSessionPlaybackStatus};
+use windows::core::Error;
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession,
+    GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSessionMediaProperties,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+};
 use windows::Storage::Streams::DataReader;
-
 
 #[derive(Debug)]
 pub struct Song {
@@ -13,8 +19,88 @@ pub struct Song {
     pub track_number: Option<u32>,
     pub duration: Duration,
     pub timestamp: Duration,
-    pub thumbnail: Option<Vec<u8>>,
+    pub thumbnail: Option<Arc<[u8]>>,
     pub playing: bool,
+}
+
+#[derive(PartialEq)]
+struct SongId {
+    title: String,
+    artist: String,
+    album_title: Option<String>,
+}
+
+pub struct SongTracker {
+    last_id: Option<SongId>,
+    thumbnail: Option<Arc<[u8]>>,
+}
+
+impl SongTracker {
+    pub fn new() -> Self {
+        Self { last_id: None, thumbnail: None }
+    }
+
+    pub fn update(&mut self) -> Result<Option<Song>, Error> {
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
+
+        let Some(session) = get_current_session(&manager)? else {
+            self.last_id = None;
+            self.thumbnail = None;
+            return Ok(None);
+        };
+
+        let media_properties = session.TryGetMediaPropertiesAsync()?.join()?;
+        let timeline_properties = session.GetTimelineProperties()?;
+        let playback_info = session.GetPlaybackInfo()?;
+
+        let title = media_properties.Title()?.to_string_lossy();
+        let artist = media_properties.Artist()?.to_string_lossy();
+        let album_title = match media_properties.AlbumTitle() {
+            Ok(t) if !t.is_empty() => Some(t.to_string_lossy()),
+            _ => None,
+        };
+
+        let id = SongId {
+            title: title.clone(),
+            artist: artist.clone(),
+            album_title: album_title.clone(),
+        };
+        if self.last_id.as_ref() != Some(&id) {
+            self.thumbnail = read_thumbnail(&media_properties);
+            self.last_id = Some(id);
+        }
+
+        let album_artist = match media_properties.AlbumArtist() {
+            Ok(a) if !a.is_empty() => Some(a.to_string_lossy()),
+            _ => None,
+        };
+        let album_track_count = match media_properties.AlbumTrackCount() {
+            Ok(n) if n > 0 => Some(n as u32),
+            _ => None,
+        };
+        let track_number = match media_properties.TrackNumber() {
+            Ok(n) if n > 0 => Some(n as u32),
+            _ => None,
+        };
+
+        let duration = ticks_to_duration(timeline_properties.EndTime()?.duration);
+        let timestamp = ticks_to_duration(timeline_properties.Position()?.duration);
+        let playing = playback_info.PlaybackStatus()?
+            == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+
+        Ok(Some(Song {
+            title,
+            artist,
+            album_title,
+            album_artist,
+            album_track_count,
+            track_number,
+            duration,
+            timestamp,
+            thumbnail: self.thumbnail.clone(),
+            playing,
+        }))
+    }
 }
 
 // 1 tick Windows = 100 ns, donc 10 ticks = 1 µs
@@ -22,70 +108,19 @@ fn ticks_to_duration(ticks: i64) -> Duration {
     Duration::from_micros(ticks.max(0) as u64 / 10)
 }
 
-pub fn get_current_song() -> Result<Option<Song>, windows::core::Error> {
-    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
-
-    let session = match manager.GetCurrentSession() {
-        Ok(s) => s,
-        Err(e) => {
-            if e.code().is_ok() {
-                return Ok(None);
-            }
-            return Err(e);
-        }
-    };
-
-    let media_properties = session.TryGetMediaPropertiesAsync()?.join()?;
-    let timeline_properties = session.GetTimelineProperties()?;
-    let playback_info = session.GetPlaybackInfo()?;
-
-    let title = media_properties.Title()?.to_string_lossy();
-    let artist = media_properties.Artist()?.to_string_lossy();
-
-    let album_title = match media_properties.AlbumTitle() {
-        Ok(t) if !t.is_empty() => Some(t.to_string_lossy()),
-        _ => None,
-    };
-    let album_artist = match media_properties.AlbumArtist() {
-        Ok(a) if !a.is_empty() => Some(a.to_string_lossy()),
-        _ => None,
-    };
-    let album_track_count = match media_properties.AlbumTrackCount() {
-        Ok(n) if n > 0 => Some(n as u32),
-        _ => None,
-    };
-    let track_number = match media_properties.TrackNumber() {
-        Ok(n) if n > 0 => Some(n as u32),
-        _ => None,
-    };
-
-    let duration = ticks_to_duration(timeline_properties.EndTime()?.duration);
-    let timestamp = ticks_to_duration(timeline_properties.Position()?.duration);
-
-    let playing = playback_info.PlaybackStatus()?
-        == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-
-    let thumbnail = read_thumbnail(&media_properties);
-
-    let song = Song {
-        title,
-        artist,
-        album_title,
-        album_artist,
-        album_track_count,
-        track_number,
-        duration,
-        timestamp,
-        playing,
-        thumbnail,
-    };
-
-    Ok(Some(song))
+fn get_current_session(
+    manager: &GlobalSystemMediaTransportControlsSessionManager,
+) -> Result<Option<GlobalSystemMediaTransportControlsSession>, Error> {
+    match manager.GetCurrentSession() {
+        Ok(session) => Ok(Some(session)),
+        Err(e) if e.code().is_ok() => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 fn read_thumbnail(
     media_properties: &GlobalSystemMediaTransportControlsSessionMediaProperties,
-) -> Option<Vec<u8>> {
+) -> Option<Arc<[u8]>> {
     let stream = media_properties.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
 
     let size = u32::try_from(stream.Size().ok()?).ok()?;
@@ -99,5 +134,5 @@ fn read_thumbnail(
     let mut bytes = vec![0u8; loaded as usize];
     reader.ReadBytes(&mut bytes).ok()?;
 
-    Some(bytes)
+    Some(Arc::from(bytes))
 }
