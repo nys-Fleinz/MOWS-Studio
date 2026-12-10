@@ -1,6 +1,6 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
-use windows::core::Error;
 use windows::Foundation::DateTime;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession,
@@ -9,6 +9,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 use windows::Storage::Streams::DataReader;
+use windows::core::Error;
 
 #[derive(Debug)]
 pub struct Song {
@@ -22,6 +23,7 @@ pub struct Song {
     pub timestamp: Duration,
     pub thumbnail: Option<Arc<[u8]>>,
     pub playing: bool,
+    pub app_id: String,
 }
 
 #[derive(PartialEq)]
@@ -31,26 +33,61 @@ struct SongId {
     album_title: Option<String>,
 }
 
-pub struct SongTracker {
-    manager: GlobalSystemMediaTransportControlsSessionManager,
+#[derive(Default)]
+struct SessionState {
     last_id: Option<SongId>,
     thumbnail: Option<Arc<[u8]>>,
+}
+
+pub struct SongTracker {
+    manager: GlobalSystemMediaTransportControlsSessionManager,
+    states: HashMap<String, SessionState>,
 }
 
 impl SongTracker {
     pub fn new() -> Result<Self, Error> {
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
-        Ok(Self { manager, last_id: None, thumbnail: None })
+        Ok(Self { manager, states: HashMap::new() })
     }
 
-    pub fn update(&mut self) -> Result<Option<Song>, Error> {
-        let Some(session) = get_current_session(&self.manager)? else {
-            self.last_id = None;
-            self.thumbnail = None;
-            return Ok(None);
-        };
+    pub fn update(&mut self) -> Result<Option<Vec<Song>>, Error> {
+        let sessions = self.manager.GetSessions()?;
+        let mut songs = Vec::new();
+        let mut seen = HashSet::new();
 
-        let media_properties = session.TryGetMediaPropertiesAsync()?.join()?;
+        for session in sessions {
+            let Ok(app_id) = session.SourceAppUserModelId() else { continue };
+            let app_id = app_id.to_string_lossy();
+
+            let state = self.states.entry(app_id.clone()).or_default();
+            seen.insert(app_id.clone());
+
+            // Une session en erreur ne doit pas empêcher les autres d'être lues
+            if let Ok(song) = state.update(&session, app_id) {
+                match song {
+                    Some(song) => songs.push(song),
+                    None => (),
+                }
+            }
+        }
+
+        // Oublie les sessions qui ont disparu (et libère leurs pochettes)
+        self.states.retain(|id, _| seen.contains(id));
+        if songs.is_empty() { return Ok(None); }
+        Ok(Some(songs))
+    }
+}
+
+impl SessionState {
+    fn update(
+        &mut self,
+        session: &GlobalSystemMediaTransportControlsSession,
+        app_id: String,
+    ) -> Result<Option<Song>, Error> {
+        let media_properties = match session.TryGetMediaPropertiesAsync() {
+            Ok(async_result) => async_result.join()?,
+            Err(_) => return Ok(None),
+        };
         let timeline_properties = session.GetTimelineProperties()?;
         let playback_info = session.GetPlaybackInfo()?;
 
@@ -69,6 +106,10 @@ impl SongTracker {
         if self.last_id.as_ref() != Some(&id) {
             self.thumbnail = read_thumbnail(&media_properties);
             self.last_id = Some(id);
+        }
+        // Recharger l'image si elle n'est pas encore chargée
+        if self.thumbnail.is_none() {
+            self.thumbnail = read_thumbnail(&media_properties);
         }
 
         let album_artist = match media_properties.AlbumArtist() {
@@ -93,8 +134,10 @@ impl SongTracker {
             let now = DateTime::now().ticks();
             let last_updated_time = timeline_properties.LastUpdatedTime()?.ticks();
             timestamp = timestamp + ticks_to_duration(now - last_updated_time);
-            timestamp = timestamp.min(duration); 
+            timestamp = timestamp.min(duration);
         }
+
+
 
         Ok(Some(Song {
             title,
@@ -107,6 +150,7 @@ impl SongTracker {
             timestamp,
             thumbnail: self.thumbnail.clone(),
             playing,
+            app_id,
         }))
     }
 }
@@ -114,16 +158,6 @@ impl SongTracker {
 // 1 tick Windows = 100 ns, donc 10 ticks = 1 µs
 fn ticks_to_duration(ticks: i64) -> Duration {
     Duration::from_micros(ticks.max(0) as u64 / 10)
-}
-
-fn get_current_session(
-    manager: &GlobalSystemMediaTransportControlsSessionManager,
-) -> Result<Option<GlobalSystemMediaTransportControlsSession>, Error> {
-    match manager.GetCurrentSession() {
-        Ok(session) => Ok(Some(session)),
-        Err(e) if e.code().is_ok() => Ok(None),
-        Err(e) => Err(e),
-    }
 }
 
 fn read_thumbnail(
