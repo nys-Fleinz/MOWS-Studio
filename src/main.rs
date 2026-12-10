@@ -10,11 +10,14 @@ fn main() {
         }
     };
     loop {
+        println!("\x1Bc");
         match tracker.update() {
             Ok(Some(songs)) => {
+                println!("---- {} session(s) ----", songs.len());
                 for song in songs {
                     println!(
-                        "[{}] {} - {}s / {}s | miniature : {} octets",
+                        "[ {} {} ] {} - {}s / {}s | thumbnail: {} octets",
+                        match song.playing { true => "▶", false => "⏸" },
                         song.app_id,
                         song.title,
                         song.timestamp.as_secs(),
@@ -22,6 +25,7 @@ fn main() {
                         song.thumbnail.as_ref().map_or(0, |t| t.len()),
                     )
                 }
+                println!("-----------------------");
             },
             Ok(None) => println!("Aucun média en cours."),
             Err(e) => println!("Erreur : {e}")
