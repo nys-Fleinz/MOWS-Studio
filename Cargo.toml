@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-windows = { version = "0.101", features = ["Media_Control", "Foundation"] }
+windows = { version = "0.101", features = ["Media_Control", "Foundation", "Storage_Streams"] }

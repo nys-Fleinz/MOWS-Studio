@@ -1,8 +1,7 @@
 use std::time::Duration;
-use windows::Media::Control::{
-    GlobalSystemMediaTransportControlsSessionManager,
-    GlobalSystemMediaTransportControlsSessionPlaybackStatus,
-};
+use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager, GlobalSystemMediaTransportControlsSessionMediaProperties, GlobalSystemMediaTransportControlsSessionPlaybackStatus};
+use windows::Storage::Streams::DataReader;
+
 
 #[derive(Debug)]
 pub struct Song {
@@ -14,6 +13,7 @@ pub struct Song {
     pub track_number: Option<u32>,
     pub duration: Duration,
     pub timestamp: Duration,
+    pub thumbnail: Option<Vec<u8>>,
     pub playing: bool,
 }
 
@@ -65,6 +65,8 @@ pub fn get_current_song() -> Result<Option<Song>, windows::core::Error> {
     let playing = playback_info.PlaybackStatus()?
         == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
 
+    let thumbnail = read_thumbnail(&media_properties);
+
     let song = Song {
         title,
         artist,
@@ -75,7 +77,27 @@ pub fn get_current_song() -> Result<Option<Song>, windows::core::Error> {
         duration,
         timestamp,
         playing,
+        thumbnail,
     };
 
     Ok(Some(song))
+}
+
+fn read_thumbnail(
+    media_properties: &GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> Option<Vec<u8>> {
+    let stream = media_properties.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
+
+    let size = u32::try_from(stream.Size().ok()?).ok()?;
+    if size == 0 {
+        return None;
+    }
+
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    let loaded = reader.LoadAsync(size).ok()?.join().ok()?;
+
+    let mut bytes = vec![0u8; loaded as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+
+    Some(bytes)
 }
