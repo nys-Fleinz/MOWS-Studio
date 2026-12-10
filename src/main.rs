@@ -1,19 +1,20 @@
-use mows_studio::get_current_song;
-
-
+use mows_studio::SongTracker;
+use std::{thread, time::Duration};
 
 fn main() {
-    println!("Hello, SMTC!");
-    let current_song = match get_current_song() {
-        Ok(song) => song,
-        Err(e) => {
-            println!("Error getting current song: {e}");
-            return;
+    let mut tracker = SongTracker::new();
+    loop {
+        match tracker.update() {
+            Ok(Some(song)) => println!(
+                "{} - {}s / {}s | miniature : {} octets",
+                song.title,
+                song.timestamp.as_secs(),
+                song.duration.as_secs(),
+                song.thumbnail.as_ref().map_or(0, |t| t.len()),
+            ),
+            Ok(None) => println!("Aucun média en cours."),
+            Err(e) => println!("Erreur : {e}"),
         }
-    };
-
-    println!("{current_song:#?}");
+        thread::sleep(Duration::from_secs(1));
+    }
 }
-
-
-
